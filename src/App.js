@@ -9,6 +9,7 @@ import {
 	Card,
 	ActionIcon,
 	Code,
+	Anchor,
 } from '@mantine/core';
 import { useState, useRef, useEffect } from 'react';
 import { MoonStars, Sun, Trash } from 'tabler-icons-react';
@@ -20,12 +21,20 @@ import {
 } from '@mantine/core';
 import { useColorScheme } from '@mantine/hooks';
 import { useHotkeys, useLocalStorage } from '@mantine/hooks';
+import JobsPage from './JobsPage';
 
 
 
 export default function App() {
 	const [tasks, setTasks] = useState([]);
 	const [opened, setOpened] = useState(false);
+	const [route, setRoute] = useState(window.location.hash);
+
+	useEffect(() => {
+		const onHashChange = () => setRoute(window.location.hash);
+		window.addEventListener('hashchange', onHashChange);
+		return () => window.removeEventListener('hashchange', onHashChange);
+	}, []);
 
 	const preferredColorScheme = useColorScheme();
 	const [colorScheme, setColorScheme] = useLocalStorage({
@@ -95,6 +104,13 @@ export default function App() {
 				theme={{ colorScheme, defaultRadius: 'md' }}
 				withGlobalStyles
 				withNormalizeCSS>
+				<Group position={'center'} spacing={'lg'} mt={'md'}>
+					<Anchor href={'#/'}>Tasks</Anchor>
+					<Anchor href={'#/jobs'}>Jobs</Anchor>
+				</Group>
+				{route === '#/jobs' ? (
+					<JobsPage />
+				) : (
 				<div className='App'>
 					<Modal
 						opened={opened}
@@ -135,7 +151,7 @@ export default function App() {
 							</Button>
 						</Group>
 					</Modal>
-					<Container size={550} my={40}>
+					<Container size={1050} my={40}>
 						<Group position={'apart'}>
 							<Title
 								sx={theme => ({
@@ -195,6 +211,7 @@ export default function App() {
 						</Button>
 					</Container>
 				</div>
+				)}
 			</MantineProvider>
 		</ColorSchemeProvider>
 	);
