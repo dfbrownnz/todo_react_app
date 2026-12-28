@@ -109,7 +109,9 @@ app.get('/api/job-files/:name', async (req, res) => {
 			? data.map(transformJob)
 			: transformJob(data);
 
-		res.json(result);
+			const filteredResult = excludeByTitle(Array.isArray(result) ? result : [result]);
+		// res.json(result);
+		res.json(filteredResult);
 	} catch (err) {
 		if (err.code === 'ENOENT') {
 			return res.status(404).json({ error: `File not found: ${name}` });
@@ -118,3 +120,30 @@ app.get('/api/job-files/:name', async (req, res) => {
 	}
 });
 };
+
+
+const EXCLUDED_TERMS = [
+  'sap',
+  'workday',
+  'hcm',
+  'epic',
+  'nextgen',
+  'scm oracle cloud',
+  'entra', 
+  'servicenow', 
+  'oracle cloud finance', 
+  'tmt assurance ', 
+  'netsuite', 
+  'relex', 
+  'oracle epm', 
+  'oracle cx', 
+  'awm', 
+  'csx'
+];
+
+function excludeByTitle(items, terms = EXCLUDED_TERMS) {
+  return items.filter(item => {
+    const title = item.title?.toLowerCase() ?? '';
+    return !terms.some(term => title.includes(term.toLowerCase()));
+  });
+}
