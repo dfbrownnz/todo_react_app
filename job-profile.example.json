@@ -1,0 +1,70 @@
+{
+	"_help": [
+		"Copy to job-profile.json (gitignored) and edit. Reload the Jobs page to re-rank.",
+		"skills: weight 0 = not a skill, 1 = some exposure, 3 = solid, 5 = core strength. Matched weights adding up to 8 earn full marks. Add your own; aliases are optional.",
+		"preferredLevels: words in the title that suit your experience, e.g. senior, lead, manager. Leave empty to ignore level.",
+		"roles: weight 0 to 1. A title matches when it contains every word of a phrase, in any order.",
+		"monthlyLimits: applications per calendar month. Use lower-case company names; default covers the rest."
+	],
+	"skills": [
+		{ "name": "JavaScript", "weight": 0 },
+		{ "name": "TypeScript", "weight": 0 },
+		{ "name": "React", "weight": 0 },
+		{ "name": "Angular", "weight": 0 },
+		{ "name": "Node.js", "weight": 0, "aliases": ["NodeJS", "Node"] },
+		{ "name": "Java", "weight": 0 },
+		{ "name": "Python", "weight": 0 },
+		{ "name": "C#", "weight": 0, "aliases": [".NET"] },
+		{ "name": "C++", "weight": 0 },
+		{ "name": "Go", "weight": 0, "aliases": ["Golang"] },
+		{ "name": "SQL", "weight": 0 },
+		{ "name": "Snowflake", "weight": 0 },
+		{ "name": "Databricks", "weight": 0 },
+		{ "name": "Spark", "weight": 0 },
+		{ "name": "Machine learning", "weight": 0, "aliases": ["ML"] },
+		{ "name": "Generative AI", "weight": 0, "aliases": ["GenAI", "LLM", "LLMs", "Agentic"] },
+		{ "name": "AWS", "weight": 0 },
+		{ "name": "Azure", "weight": 0 },
+		{ "name": "GCP", "weight": 0, "aliases": ["Google Cloud"] },
+		{ "name": "Kubernetes", "weight": 0 },
+		{ "name": "Microservices", "weight": 0 },
+		{ "name": "Agile", "weight": 0 }
+	],
+	"preferredLevels": [],
+	"roles": [
+		{
+			"name": "Tech lead / manager",
+			"weight": 1,
+			"titles": [
+				"engineering manager", "software manager", "technical lead", "tech lead",
+				"engineering lead", "engineering leader", "technical leader", "software architect", "solution architect",
+				"technical architect", "data architect", "ai architect", "cloud architect",
+				"data manager engineer", "ai manager engineer"
+			]
+		},
+		{
+			"name": "Data / AI engineering",
+			"weight": 1,
+			"titles": [
+				"data engineer", "ai engineer", "machine learning engineer", "ml engineer",
+				"data scientist", "analytics engineer", "ai developer", "forward deployed engineer"
+			]
+		},
+		{
+			"name": "Software engineering",
+			"weight": 1,
+			"titles": [
+				"software engineer", "software developer", "full stack", "fullstack",
+				"front end engineer", "frontend engineer", "backend engineer", "back end engineer",
+				"java developer", "python developer", "web developer", "application developer",
+				"application engineer"
+			]
+		}
+	],
+	"avoidTitles": ["intern", "internship", "early career", "sales", "hardware", "asic", "packaging", "product manager", "nuclear", "electrical", "mechanical"],
+	"locations": {
+		"places": ["Raleigh", "Durham", "Cary", "Morrisville", "Research Triangle Park", "Chapel Hill"],
+		"remote": true
+	},
+	"monthlyLimits": { "default": 2, "ey": 2 }
+}

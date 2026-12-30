@@ -3,9 +3,25 @@
 const fs = require('fs');
 const path = require('path');
 const express = require('express'); // provided by react-scripts' dev server
+const { rankJobs, activeSkills } = require('./server/jobRanking');
+const applicationStore = require('./server/applicationStore');
 
 const JOBS_DIR =
 	process.env.JOBS_OUTPUT_DIR || 'D:\\dev\\code\\cs\\webscrapejobs\\output';
+
+// Kept out of JOBS_DIR itself so the tracker isn't listed as a scrape.
+const TRACKER_DIR = path.join(JOBS_DIR, 'output');
+const PROFILE_FILE = path.join(__dirname, '..', 'job-profile.json');
+const EXAMPLE_PROFILE_FILE = path.join(__dirname, '..', 'job-profile.example.json');
+
+function readJson(file) {
+	const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+	try {
+		return JSON.parse(text);
+	} catch (err) {
+		throw new Error(`${path.basename(file)} is not valid JSON: ${err.message}`);
+	}
+}
 
 module.exports = function (app) {
 	// List the .json files in the output folder (newest first).
@@ -23,43 +39,42 @@ module.exports = function (app) {
 		});
 	});
 
-	app.post('/api/job-post-status', express.json({ limit: '20mb' }), async (req, res) => {
-	try {
-		const JobPostStatus = req.body;
-		console.log(JobPostStatus)
-
-		if (!JobPostStatus || typeof JobPostStatus !== 'object') {
-			return res.status(400).json({ error: 'Invalid JobPostStatus payload' });
+	// Jobs from one file, scored against job-profile.json, best fit first.
+	app.get('/api/ranked-jobs/:name', (req, res) => {
+		const name = path.basename(req.params.name);
+		if (!name.toLowerCase().endsWith('.json')) {
+			return res.status(400).json({ error: 'Only .json files are allowed' });
 		}
+		try {
+			const profile = readJson(
+				fs.existsSync(PROFILE_FILE) ? PROFILE_FILE : EXAMPLE_PROFILE_FILE
+			);
+			const jobs = readJson(path.join(JOBS_DIR, name));
+			res.json({
+				jobs: rankJobs(excludeByTitle([].concat(jobs)), profile),
+				limits: profile.monthlyLimits || {},
+				hasSkills: activeSkills(profile).length > 0,
+			});
+		} catch (err) {
+			res.status(err.code === 'ENOENT' ? 404 : 500).json({ error: err.message });
+		}
+	});
 
-		// Save inside ./output (or change to path.join(JOBS_DIR, 'output') if needed)
-		const outputDir = path.join(JOBS_DIR, 'output');
-		await fs.promises.mkdir(outputDir, { recursive: true });
+	app.get('/api/applications', (req, res) => {
+		try {
+			res.json(applicationStore.load(TRACKER_DIR));
+		} catch (err) {
+			res.status(500).json({ error: err.message });
+		}
+	});
 
-		const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-		const fileName = `JobPostStatus_${timestamp}.json`;
-		const filePath = path.join(outputDir, fileName);
-
-		const recordToSave = {
-			savedAt: new Date().toISOString(),
-			JobPostStatus,
-		};
-
-		await fs.promises.writeFile(
-			filePath,
-			JSON.stringify(recordToSave, null, 2),
-			'utf8'
-		);
-
-		res.status(201).json({
-			message: 'JobPostStatus saved',
-			fileName,
-			filePath,
-		});
-	} catch (err) {
-		res.status(500).json({ error: err.message });
-	}
-});
+	app.post('/api/applications', express.json(), (req, res) => {
+		try {
+			res.json(applicationStore.save(TRACKER_DIR, req.body));
+		} catch (err) {
+			res.status(err.status || 500).json({ error: err.message });
+		}
+	});
 
 	// Return the contents of one file. basename() prevents path traversal.
 	// app.get('/api/job-files/:name', (req, res) => {

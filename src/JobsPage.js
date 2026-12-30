@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+	Alert,
 	Anchor,
+	Badge,
+	Card,
+	Checkbox,
 	Container,
 	Group,
 	MultiSelect,
@@ -8,301 +12,427 @@ import {
 	ScrollArea,
 	Select,
 	Table,
+	Tabs,
 	Text,
+	TextInput,
 	Title,
 } from '@mantine/core';
+import { currentMonth, limitFor, monthlyPlan, sentThisMonth } from './jobPlan';
 
 const PAGE_SIZE = 20;
-const MAX_CELL_CHARS = 120;
+const STATUS_OPTIONS = [
+	'Please Apply',
+	'Applied',
+	'Interviewing',
+	'Offer',
+	'Rejected',
+	'Not Applicable',
+];
 
-function renderCell(value) {
-	if (value === null || value === undefined || value === '') return '';
-	if (Array.isArray(value)) value = value.join(', ');
-	else if (typeof value === 'object') value = JSON.stringify(value);
-	const text = String(value);
-
-	if (/^https?:\/\//i.test(text)) {
-		return (
-			<Anchor href={text} target='_blank' rel='noreferrer' size='sm'>
-				link
-			</Anchor>
-		);
-	}
-	if (text.length > MAX_CELL_CHARS) {
-		return <span title={text}>{text.slice(0, MAX_CELL_CHARS)}…</span>;
-	}
-	return text;
+async function fetchJson(url, options) {
+	const res = await fetch(url, options);
+	const body = await res.json();
+	if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+	return body;
 }
 
-export default function JobsPage() {
-	const [files, setFiles] = useState([]);
-	const [selectedFile, setSelectedFile] = useState(null);
-	const [rows, setRows] = useState([]);
+function scoreColor(score) {
+	if (score >= 75) return 'green';
+	return score >= 50 ? 'yellow' : 'gray';
+}
+
+function JobLink({ job }) {
+	return job.url ? (
+		<Anchor href={job.url} target='_blank' rel='noreferrer' size='sm'>
+			{job.title}
+		</Anchor>
+	) : (
+		<Text size='sm'>{job.title}</Text>
+	);
+}
+
+function FitDetails({ fit }) {
+	const details = [
+		fit.role || 'No target role in title',
+		fit.location.label,
+		fit.matchedSkills.join(', '),
+		!fit.hasDescription && 'title only',
+		fit.avoided && `avoid: ${fit.avoided}`,
+	];
+	return (
+		<Text size='xs' color='dimmed'>
+			{details.filter(Boolean).join(' · ')}
+		</Text>
+	);
+}
+
+function StatusSelect({ job, status, onChange }) {
+	return (
+		<select
+			aria-label={`Status for ${job.title}`}
+			value={status || ''}
+			onChange={e => onChange(job, { status: e.target.value })}>
+			<option value=''>-- Select --</option>
+			{STATUS_OPTIONS.map(s => (
+				<option key={s} value={s}>
+					{s}
+				</option>
+			))}
+		</select>
+	);
+}
+
+function MonthPlan({ plan, applications, onChange }) {
+	if (!plan.length) {
+		return <Text color='dimmed'>No suggestions in this file.</Text>;
+	}
+	return plan.map(({ company, limit, sent, picks }) => (
+		<Card withBorder key={company} mb='sm'>
+			<Group position='apart' mb='xs'>
+				<Text weight='bold'>{company}</Text>
+				<Badge color={sent > limit ? 'red' : sent === limit ? 'orange' : 'blue'}>
+					{sent}
+					{Number.isFinite(limit) ? ` of ${limit}` : ''} sent this month
+				</Badge>
+			</Group>
+			{picks.length === 0 && (
+				<Text size='sm' color='dimmed'>
+					Monthly limit reached.
+				</Text>
+			)}
+			{picks.map(job => (
+				<Group key={job.key} position='apart' noWrap mt='xs'>
+					<Group noWrap>
+						<Badge color={scoreColor(job.fit.score)}>{job.fit.score}</Badge>
+						<div>
+							<JobLink job={job} />
+							<FitDetails fit={job.fit} />
+						</div>
+					</Group>
+					<StatusSelect
+						job={job}
+						status={applications[job.key]?.status}
+						onChange={onChange}
+					/>
+				</Group>
+			))}
+		</Card>
+	));
+}
+
+function AllJobs({ jobs, applications, onChange }) {
 	const [companies, setCompanies] = useState([]);
+	const [search, setSearch] = useState('');
+	const [hideElsewhere, setHideElsewhere] = useState(true);
+	const [hideHandled, setHideHandled] = useState(true);
 	const [page, setPage] = useState(1);
-	const [error, setError] = useState('');
-	const [loading, setLoading] = useState(false);
-	const [statuses, setStatuses] = useState({});
-
-	const handleStatusChange = (jobId, newStatus) => {
-		setStatuses(prev => ({
-			...prev,
-			[jobId]:   newStatus  , // Store both jobId and status
-			
-		}));
-	};
-
-	const [saving, setSaving] = useState(false);
-	const [saveMessage, setSaveMessage] = useState('');
-
-	const handleSubmit = async e => {
-		e.preventDefault();
-
-		// Merge selected statuses back into the job objects (only updated ones)
-		const updatedJobs = rows
-			.filter(job => statuses[job.id])
-			.map(job => ({
-				...job,
-				status: statuses[job.id],
-			}));
-
-		if (!updatedJobs.length) {
-			setSaveMessage('Nothing to save — no statuses selected.');
-			return;
-		}
-
-		setSaving(true);
-		setSaveMessage('');
-		try {
-			const res = await fetch('/api/job-post-status', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(updatedJobs),
-			});
-			const result = await res.json();
-			if (!res.ok) throw new Error(result.error || `HTTP ${res.status}`);
-			setSaveMessage(`Saved ${updatedJobs.length} job(s) to ${result.filePath}`);
-		} catch (err) {
-			setSaveMessage(`Save failed: ${err.message}`);
-		} finally {
-			setSaving(false);
-		}
-	};
-
-	// // Load file list
-	// useEffect(() => {
-	// 	fetch('/api/job-post-status', {
-	// 		method: 'POST',
-	// 		headers: { 'Content-Type': 'application/json' },
-	// 		body: JSON.stringify(JobPostStatus),
-	// 	});
-	// }, []);
-
-	// Load file list
-	useEffect(() => {
-		fetch('/api/job-files')
-			.then(r => (r.ok ? r.json() : r.json().then(e => Promise.reject(e))))
-			.then(list => {
-				setFiles(list);
-				if (list.length) setSelectedFile(list[0].name);
-			})
-			.catch(e => setError(e.error || e.message || String(e)));
-	}, []);
-
-	// Load selected file
-	useEffect(() => {
-		if (!selectedFile) return;
-		setLoading(true);
-		setError('');
-		fetch(`/api/job-files/${encodeURIComponent(selectedFile)}`)
-			.then(r => (r.ok ? r.json() : r.json().then(e => Promise.reject(e))))
-			.then(data => {
-				setRows(Array.isArray(data) ? data : [data]);
-				setCompanies([]);
-				setPage(1);
-			})
-			.catch(e => {
-				setRows([]);
-				setError(e.error || e.message || String(e));
-			})
-			.finally(() => setLoading(false));
-	}, [selectedFile]);
-
-	// Columns = union of keys across all rows, in first-seen order
-	const columns = useMemo(() => {
-		const keys = new Set();
-		rows.forEach(r => {
-			if (r && typeof r === 'object') Object.keys(r).forEach(k => keys.add(k));
-		});
-		return [...keys];
-	}, [rows]);
 
 	const companyOptions = useMemo(() => {
 		const counts = {};
-		rows.forEach(r => {
-			const c = r?.company || '(none)';
-			counts[c] = (counts[c] || 0) + 1;
-		});
+		jobs.forEach(j => (counts[j.company] = (counts[j.company] || 0) + 1));
 		return Object.keys(counts)
 			.sort((a, b) => a.localeCompare(b))
 			.map(c => ({ value: c, label: `${c} (${counts[c]})` }));
-	}, [rows]);
+	}, [jobs]);
 
 	const filtered = useMemo(() => {
-		if (!companies.length) return rows;
-		const set = new Set(companies);
-
-		const filteredRows = myCityFilter(rows); // rows.filter(r => setCity.has(r?.locations || '(none)'));
-
-
-		return filteredRows.filter(r => set.has(r?.company || '(none)'));
-	}, [rows, companies]);
-
-	function myCityFilter(rows) {
-		const targetCities = ["Raleigh", "Durham, NC", "Raleigh, NC", "locations"];
-
-		// Use an Array (not a Set) so .some() works
-		const normalizedTargets = targetCities.map(city => city.trim().toLowerCase());
-		const filteredJobs = rows;
-
-		// const filteredJobs = rows.filter(job => {
-		// 	if (!job.locations) return false;
-		// 	//const cleanLocations = job.locations.toLowerCase();
-		// 	const cleanLocations = toLowerText(job.locations);
-
-
-		// 	return normalizedTargets.some(target =>  cleanLocations.includes(target));
-		// });
-
-		return filteredJobs;
-	}
-
-	function toLowerText(value) {
-		if (!value) return "";
-		if (Array.isArray(value)) return value.join(", ").toLowerCase();
-		return String(value).toLowerCase();
-	}
-
+		const text = search.trim().toLowerCase();
+		return jobs.filter(j => {
+			const status = applications[j.key]?.status;
+			return (
+				(!companies.length || companies.includes(j.company)) &&
+				(!hideElsewhere || j.fit.location.kind !== 'elsewhere') &&
+				(!hideHandled || !status || status === 'Please Apply') &&
+				(!text || `${j.title} ${j.summary}`.toLowerCase().includes(text))
+			);
+		});
+	}, [jobs, applications, companies, search, hideElsewhere, hideHandled]);
 
 	const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-	const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-	const STATUS_OPTIONS = ["", "Not Applicable", "Applied", "Please Apply"];
+	// Setting a status can shrink the list while the last page is open.
+	const shownPage = Math.min(page, pageCount);
+	const pageRows = filtered.slice((shownPage - 1) * PAGE_SIZE, shownPage * PAGE_SIZE);
+
+	// Any filter change goes back to the first page.
+	const filterWith = setter => value => {
+		setter(value);
+		setPage(1);
+	};
 
 	return (
-		<Container fluid px='lg' my={40}>
-			<Title mb='md'>Scraped Jobs</Title>
-
+		<>
 			<Group align='flex-end' mb='md'>
-				<Select
-					label='File'
-					data={files.map(f => f.name)}
-					value={selectedFile}
-					onChange={setSelectedFile}
-					style={{ minWidth: 260 }}
-				/>
 				<MultiSelect
 					label='Company'
 					placeholder='All companies'
 					data={companyOptions}
 					value={companies}
-					onChange={v => {
-						setCompanies(v);
-						setPage(1);
-					}}
+					onChange={filterWith(setCompanies)}
 					searchable
 					clearable
-					style={{ minWidth: 320, flex: 1 }}
+					style={{ minWidth: 280, flex: 1 }}
+				/>
+				<TextInput
+					label='Search'
+					placeholder='Title or description'
+					value={search}
+					onChange={e => filterWith(setSearch)(e.currentTarget.value)}
 				/>
 			</Group>
-
-			{error && (
-				<Text color='red' mb='md'>
-					{error}
-				</Text>
-			)}
-
+			<Group mb='md'>
+				<Checkbox
+					label='Hide jobs outside my locations'
+					checked={hideElsewhere}
+					onChange={e => filterWith(setHideElsewhere)(e.currentTarget.checked)}
+				/>
+				<Checkbox
+					label='Hide jobs already dealt with'
+					checked={hideHandled}
+					onChange={e => filterWith(setHideHandled)(e.currentTarget.checked)}
+				/>
+			</Group>
 			<Text size='sm' color='dimmed' mb='xs'>
-				{loading
-					? 'Loading…'
-					: `Showing ${filtered.length} of ${rows.length} rows`}
+				Showing {filtered.length} of {jobs.length} jobs
 			</Text>
-
-			{/* <ScrollArea>
-				<Table striped highlightOnHover fontSize='xs'>
+			<ScrollArea>
+				<Table striped highlightOnHover fontSize='sm'>
 					<thead>
 						<tr>
-							{columns.map(c => (
-								<th key={c}>{c}</th>
-							))}
+							<th>Fit</th>
+							<th>Company</th>
+							<th>Job</th>
+							<th>Posted</th>
+							<th>Status</th>
 						</tr>
 					</thead>
 					<tbody>
-						{pageRows.map((r, i) => (
-							<tr key={`${r?.id ?? ""}-${i}`}>
-								{columns.map(c => (
-									<td key={c}>{renderCell(r?.[c])}</td>
-								))}
+						{pageRows.map(job => (
+							<tr key={job.key}>
+								<td>
+									<Badge color={scoreColor(job.fit.score)}>{job.fit.score}</Badge>
+								</td>
+								<td>{job.company}</td>
+								<td title={job.summary}>
+									<JobLink job={job} />
+									<FitDetails fit={job.fit} />
+								</td>
+								<td>{job.posted.replace(/T.*/, '').replace(/^Posted /, '')}</td>
+								<td>
+									<StatusSelect
+										job={job}
+										status={applications[job.key]?.status}
+										onChange={onChange}
+									/>
+								</td>
 							</tr>
 						))}
 					</tbody>
 				</Table>
-			</ScrollArea> */}
+			</ScrollArea>
+			{pageCount > 1 && (
+				<Group position='center' mt='md'>
+					<Pagination page={shownPage} onChange={setPage} total={pageCount} />
+				</Group>
+			)}
+		</>
+	);
+}
 
-			{/* 2. Wrap your ScrollArea + Table in the form */}
-			<form onSubmit={handleSubmit}>
-				<div style={{ marginBottom: 8, display: "flex", gap: 12, alignItems: "center" }}>
-					<button type="submit" disabled={saving}>
-						{saving ? 'Saving…' : 'Save Statuses'}
-					</button>
-					{saveMessage && <span style={{ fontSize: 12 }}>{saveMessage}</span>}
-					<span style={{ fontSize: 12 }}>
-						{/* Selected: {Object.values(statuses).filter(Boolean).length} */}
-							Selected: {Object.values(statuses)}
-						</span>
-				</div>
+function Applications({ applications, limits, onChange }) {
+	const [showNotApplicable, setShowNotApplicable] = useState(false);
+	const month = currentMonth();
+	const records = Object.values(applications)
+		.filter(a => showNotApplicable || a.status !== 'Not Applicable')
+		.sort((a, b) => (b.appliedOn || '').localeCompare(a.appliedOn || ''));
+	const overLimit = [...new Set(records.map(a => a.company))].filter(
+		c => sentThisMonth(c, applications, month) > limitFor(c, limits)
+	);
 
+	return (
+		<>
+			{overLimit.length > 0 && (
+				<Alert color='red' mb='md'>
+					Over the monthly limit: {overLimit.join(', ')}
+				</Alert>
+			)}
+			<Checkbox
+				label='Show "Not Applicable"'
+				checked={showNotApplicable}
+				onChange={e => setShowNotApplicable(e.currentTarget.checked)}
+				mb='md'
+			/>
+			{records.length === 0 ? (
+				<Text color='dimmed'>
+					Nothing tracked yet. Set a job's status to add it here.
+				</Text>
+			) : (
 				<ScrollArea>
-					<Table striped highlightOnHover fontSize='xs'>
+					<Table striped fontSize='sm'>
 						<thead>
 							<tr>
+								<th>Applied</th>
+								<th>Company</th>
+								<th>Job</th>
 								<th>Status</th>
-								{columns.map(c => (
-									<th key={c}>{c}</th>
-								))}
+								<th>Notes</th>
 							</tr>
 						</thead>
 						<tbody>
-							{pageRows.map((r, i) => {
-								const rowKey = r?.id ?? `row-${i}`;
-								return (
-									<tr key={`${r?.id ?? ""}-${i}`}>
-										<td>
-											<select
-												aria-label={`Status for ${r?.title ?? rowKey}`}
-												value={statuses[rowKey] ?? r?.status ?? ""}
-												onChange={e => handleStatusChange(rowKey, e.target.value)}
-											>
-												<option value="">-- Select --</option>
-												<option value="Not Applicable">Not Applicable</option>
-												<option value="Applied">Applied</option>
-												<option value="Please Apply">Please Apply</option>
-											</select>
-										</td>
-										{columns.map(c => (
-											<td key={c}>{renderCell(r?.[c])}</td>
-										))}
-									</tr>
-								);
-							})}
+							{records.map(a => (
+								<tr key={a.key}>
+									<td>
+										{a.appliedOn && (
+											<input
+												type='date'
+												aria-label={`Applied date for ${a.title}`}
+												key={a.appliedOn}
+												defaultValue={a.appliedOn}
+												onBlur={e =>
+													e.target.value &&
+													e.target.value !== a.appliedOn &&
+													onChange(a, { appliedOn: e.target.value })
+												}
+											/>
+										)}
+									</td>
+									<td>{a.company}</td>
+									<td>
+										<JobLink job={a} />
+									</td>
+									<td>
+										<StatusSelect job={a} status={a.status} onChange={onChange} />
+									</td>
+									<td>
+										<TextInput
+											size='xs'
+											aria-label={`Notes for ${a.title}`}
+											defaultValue={a.notes}
+											onBlur={e =>
+												e.target.value !== a.notes &&
+												onChange(a, { notes: e.target.value })
+											}
+										/>
+									</td>
+								</tr>
+							))}
 						</tbody>
 					</Table>
 				</ScrollArea>
-			</form>
-			{pageCount > 1 && (
-				<Group position='center' mt='md'>
-					<Pagination page={page} onChange={setPage} total={pageCount} />
-				</Group>
 			)}
+		</>
+	);
+}
+
+export default function JobsPage() {
+	const [files, setFiles] = useState([]);
+	const [selectedFile, setSelectedFile] = useState(null);
+	const [ranking, setRanking] = useState({ jobs: [], limits: {}, hasSkills: true });
+	const [applications, setApplications] = useState({});
+	const [error, setError] = useState('');
+	const [loading, setLoading] = useState(false);
+
+	useEffect(() => {
+		Promise.all([fetchJson('/api/job-files'), fetchJson('/api/applications')])
+			.then(([list, saved]) => {
+				setFiles(list);
+				setApplications(saved);
+				// jobs.json accumulates closed jobs, so prefer the newest scrape.
+				const latest = list.find(f => f.name.startsWith('scrape_')) || list[0];
+				if (latest) setSelectedFile(latest.name);
+			})
+			.catch(e => setError(e.message));
+	}, []);
+
+	useEffect(() => {
+		if (!selectedFile) return undefined;
+		let current = true;
+		setLoading(true);
+		setError('');
+		fetchJson(`/api/ranked-jobs/${encodeURIComponent(selectedFile)}`)
+			.then(data => current && setRanking(data))
+			.catch(e => {
+				if (!current) return;
+				setRanking({ jobs: [], limits: {}, hasSkills: true });
+				setError(e.message);
+			})
+			.finally(() => current && setLoading(false));
+		return () => {
+			current = false;
+		};
+	}, [selectedFile]);
+
+	const saveApplication = async (job, changes) => {
+		const { key, company, title, url } = job;
+		const { status, appliedOn, notes } = applications[key] || {};
+		try {
+			const saved = await fetchJson('/api/applications', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					key, company, title, url, status, appliedOn, notes, ...changes,
+				}),
+			});
+			setApplications(saved);
+			setError('');
+		} catch (e) {
+			setError(`Not saved: ${e.message}`);
+		}
+	};
+
+	const plan = useMemo(
+		() => monthlyPlan(ranking.jobs, applications, ranking.limits, currentMonth()),
+		[ranking, applications]
+	);
+
+	return (
+		<Container size='xl' px='lg' my={40}>
+			<Group position='apart' align='flex-end' mb='md'>
+				<Title>Job search</Title>
+				<Select
+					label='Scrape file'
+					data={files.map(f => f.name)}
+					value={selectedFile}
+					onChange={setSelectedFile}
+					style={{ minWidth: 260 }}
+				/>
+			</Group>
+
+			{error && (
+				<Alert color='red' mb='md'>
+					{error}
+				</Alert>
+			)}
+			{!ranking.hasSkills && (
+				<Alert color='yellow' mb='md' title='Your skills are not filled in yet'>
+					Scores only reflect role and location, so many jobs tie. Set skill
+					weights in job-profile.json, then reload this page.
+				</Alert>
+			)}
+			{loading && <Text color='dimmed'>Loading…</Text>}
+
+			<Tabs>
+				<Tabs.Tab label='This month'>
+					<MonthPlan
+						plan={plan}
+						applications={applications}
+						onChange={saveApplication}
+					/>
+				</Tabs.Tab>
+				<Tabs.Tab label='All jobs'>
+					<AllJobs
+						jobs={ranking.jobs}
+						applications={applications}
+						onChange={saveApplication}
+					/>
+				</Tabs.Tab>
+				<Tabs.Tab label='Applications'>
+					<Applications
+						applications={applications}
+						limits={ranking.limits}
+						onChange={saveApplication}
+					/>
+				</Tabs.Tab>
+			</Tabs>
 		</Container>
 	);
 }
